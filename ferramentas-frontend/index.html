@@ -1387,8 +1387,24 @@ window.addEventListener('load',()=>{
 
 <script type="module">
 // Three.js is carregado sob demanda apenas quando a demonstração 3D está perto da viewport.
-const canvas=document.getElementById('threeCanvas');
+let canvas=document.getElementById('threeCanvas');
 if(canvas){
+ // A single demand-driven scheduler for WebGL and the 2D fallback.
+ const motion=matchMedia('(prefers-reduced-motion: reduce)');
+ function visibleRenderer(draw){
+  let raf=0,visible=false,dirty=true;
+  const eligible=()=>visible&&!document.hidden;
+  const stop=()=>{if(raf)cancelAnimationFrame(raf);raf=0};
+  const request=()=>{if(eligible()&&!raf&&(!motion.matches||dirty))raf=requestAnimationFrame(frame)};
+  const invalidate=()=>{dirty=true;request()};
+  function frame(){raf=0;if(!eligible())return;draw(!motion.matches);dirty=false;request()}
+  const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;if(visible)invalidate();else stop()},{threshold:.05});
+  observer.observe(canvas);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else invalidate()});
+  motion.addEventListener('change',()=>{stop();invalidate()});
+  return invalidate;
+ }
+
  const io=new IntersectionObserver(async entries=>{
   if(!entries[0].isIntersecting)return;io.disconnect();
   try{
@@ -1399,15 +1415,18 @@ if(canvas){
    const starGeo=new THREE.BufferGeometry();const count=650;const pos=new Float32Array(count*3);for(let i=0;i<count*3;i++)pos[i]=(Math.random()-.5)*11;starGeo.setAttribute('position',new THREE.BufferAttribute(pos,3));const stars=new THREE.Points(starGeo,new THREE.PointsMaterial({color:0xffffff,size:.018,transparent:true,opacity:.65}));scene.add(stars);
    let mx=0,my=0;canvas.addEventListener('pointermove',e=>{const r=canvas.getBoundingClientRect();mx=(e.clientX-r.left)/r.width-.5;my=(e.clientY-r.top)/r.height-.5});
    function size(){const r=canvas.getBoundingClientRect();renderer.setSize(r.width,r.height,false);camera.aspect=r.width/r.height;camera.updateProjectionMatrix()}size();addEventListener('resize',size);
-   let running=true;const obs=new IntersectionObserver(([e])=>running=e.isIntersecting,{threshold:.05});obs.observe(canvas);
-   function loop(){requestAnimationFrame(loop);if(!running)return;mesh.rotation.x+=.003+(my*.002);mesh.rotation.y+=.005+(mx*.002);stars.rotation.y-=.0006;renderer.render(scene,camera)}loop();
+   const invalidate=visibleRenderer(animate=>{if(animate){mesh.rotation.x+=.003+(my*.002);mesh.rotation.y+=.005+(mx*.002);stars.rotation.y-=.0006}renderer.render(scene,camera)});
+   addEventListener('resize',invalidate,{passive:true});
   }catch(err){
-   const ctx=canvas.getContext('2d');let t=0,running=true;
+   let ctx=canvas.getContext('2d');
+   if(!ctx){const replacement=canvas.cloneNode(false);canvas.replaceWith(replacement);canvas=replacement;ctx=canvas.getContext('2d')}
+   if(!ctx){canvas.setAttribute('aria-label','Demonstração 3D indisponível neste dispositivo');return}
+   let t=0;
    const verts=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
    const edges=[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7],[0,6],[1,7],[2,4],[3,5]];
    function size2d(){const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);canvas.width=Math.max(1,r.width*d);canvas.height=Math.max(1,r.height*d);ctx.setTransform(d,0,0,d,0,0)}size2d();addEventListener('resize',size2d);
-   const vis=new IntersectionObserver(([e])=>running=e.isIntersecting,{threshold:.05});vis.observe(canvas);
-   function frame2d(){requestAnimationFrame(frame2d);if(!running)return;const r=canvas.getBoundingClientRect(),w=r.width,h=r.height;ctx.clearRect(0,0,w,h);const cy=Math.cos(t*.8),sy=Math.sin(t*.8),cx=Math.cos(t*.55),sx=Math.sin(t*.55);const pts=verts.map(([x,y,z])=>{let x1=x*cy-z*sy,z1=x*sy+z*cy,y1=y*cx-z1*sx,z2=y*sx+z1*cx;const q=150/(z2+4.2);return [w/2+x1*q,h/2+y1*q]});ctx.strokeStyle='rgba(255,216,75,.95)';ctx.lineWidth=1.4;edges.forEach(([a,b])=>{ctx.beginPath();ctx.moveTo(...pts[a]);ctx.lineTo(...pts[b]);ctx.stroke()});for(let i=0;i<42;i++){const a=i/42*Math.PI*2+t*.25,rad=105+18*Math.sin(i*1.7+t);ctx.fillStyle='rgba(255,255,255,.42)';ctx.fillRect(w/2+Math.cos(a)*rad,h/2+Math.sin(a*.73)*rad*.55,1.4,1.4)}t+=.018}frame2d();
+   const invalidate=visibleRenderer(animate=>{const r=canvas.getBoundingClientRect(),w=r.width,h=r.height;ctx.clearRect(0,0,w,h);const cy=Math.cos(t*.8),sy=Math.sin(t*.8),cx=Math.cos(t*.55),sx=Math.sin(t*.55);const pts=verts.map(([x,y,z])=>{let x1=x*cy-z*sy,z1=x*sy+z*cy,y1=y*cx-z1*sx,z2=y*sx+z1*cx;const q=150/(z2+4.2);return [w/2+x1*q,h/2+y1*q]});ctx.strokeStyle='rgba(255,216,75,.95)';ctx.lineWidth=1.4;edges.forEach(([a,b])=>{ctx.beginPath();ctx.moveTo(...pts[a]);ctx.lineTo(...pts[b]);ctx.stroke()});for(let i=0;i<42;i++){const a=i/42*Math.PI*2+t*.25,rad=105+18*Math.sin(i*1.7+t);ctx.fillStyle='rgba(255,255,255,.42)';ctx.fillRect(w/2+Math.cos(a)*rad,h/2+Math.sin(a*.73)*rad*.55,1.4,1.4)}if(animate)t+=.018});
+   addEventListener('resize',invalidate,{passive:true});
    canvas.dataset.fallback='2d-wireframe';
   }
  },{rootMargin:'300px'});io.observe(canvas)
